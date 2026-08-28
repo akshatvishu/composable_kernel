@@ -3,7 +3,7 @@
 # generate kernel instances to speed up compilation
 
 import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import fnmatch
 import itertools
 import os
@@ -770,6 +770,14 @@ def get_fwd_blobs(
         else KernelComponentFactory
     )
 
+    occupancy_override = os.environ.get("AITER_VSA_OCCUPANCY")
+    if occupancy_override is not None:
+        occupancy_override = int(occupancy_override)
+        if occupancy_override not in (1, 2, 3, 4):
+            raise ValueError(
+                "AITER_VSA_OCCUPANCY must be one of 1, 2, 3, or 4"
+            )
+
     # Only generate fp16/bf16 kernels for now.
     # NOTE: VSA sparse attention only supports batch mode (group mode NOT supported, enforced by static_assert)
     for dtype in ["fp16", "bf16"]:
@@ -784,6 +792,10 @@ def get_fwd_blobs(
                     continue
                 if pipeline.tag != "qr_async_vsa":
                     continue
+                if occupancy_override is not None:
+                    tile = replace(
+                        tile, F_occupancy=occupancy_override
+                    )
                 k = FmhaFwdKernel(
                     F_idx=1,
                     F_hdim=hdim,

@@ -147,6 +147,7 @@ struct BlockFmhaPipelineQRKSVSAsyncVSA
                const VDramBlockWindowTmp& v_dram_block_window_tmp, // N1*K1 tile
                const int* kv_block_idx_ptr,
                int kv_blocks,
+               const int* kv_block_sizes_ptr,
                FmhaMask mask,
                float scale_s,
                const AttentionVariant& variant,
@@ -200,7 +201,8 @@ struct BlockFmhaPipelineQRKSVSAsyncVSA
         constexpr auto gemm_0 = Policy::template GetQKBlockGemm<Problem>();
         constexpr auto gemm_1 = Policy::template GetKVBlockGemm<Problem>();
 
-        int seqlen_k_start = kv_block_idx_ptr[0] * kM0;
+        int kv_block_index = kv_block_idx_ptr[0];
+        int seqlen_k_start = kv_block_index * kM0;
         auto q_dram_window = make_tile_window(q_dram_block_window_tmp.get_bottom_tensor_view(),
                                               q_dram_block_window_tmp.get_window_lengths(),
                                               q_dram_block_window_tmp.get_window_origin(),
@@ -347,28 +349,41 @@ struct BlockFmhaPipelineQRKSVSAsyncVSA
 #if !CK_TILE_FMHA_FWD_FAST_EXP2
             tile_elementwise_inout([&scale_s](auto& x) { x = x * scale_s; }, s_acc);
 #endif
+            const int valid_k_in_block = kv_block_sizes_ptr == nullptr
+                                             ? kN0
+                                             : kv_block_sizes_ptr[kv_block_index];
+            const bool needs_block_size_mask = valid_k_in_block < kN0;
+            bool need_perpixel_check         = needs_block_size_mask;
             if constexpr(kPadSeqLenK || FmhaMask::IsMasking)
             {
                 const auto k_origin      = k_dram_block_window.get_window_origin();
-                bool need_perpixel_check = mask.IsEdgeTile(q_origin.at(number<0>{}),
-                                                           k_origin.at(number<0>{}),
-                                                           number<kM0>{},
-                                                           number<kN0>{});
+                need_perpixel_check = need_perpixel_check ||
+                                      mask.IsEdgeTile(q_origin.at(number<0>{}),
+                                                      k_origin.at(number<0>{}),
+                                                      number<kM0>{},
+                                                      number<kN0>{});
+            }
 
-                if(need_perpixel_check)
-                {
-                    set_tile_if(
-                        s_acc, -numeric<SMPLComputeDataType>::infinity(), [&](auto tile_idx) {
+            if(need_perpixel_check)
+            {
+                const auto k_origin = k_dram_block_window.get_window_origin();
+                set_tile_if(
+                    s_acc, -numeric<SMPLComputeDataType>::infinity(), [&](auto tile_idx) {
+                        bool masked = needs_block_size_mask &&
+                                      tile_idx.at(number<1>{}) >= valid_k_in_block;
+                        if constexpr(kPadSeqLenK || FmhaMask::IsMasking)
+                        {
                             const auto row = q_origin.at(number<0>{}) + tile_idx.at(number<0>{});
                             const auto col = k_origin.at(number<0>{}) + tile_idx.at(number<1>{});
-                            return !variant.LogitsMask(variant_params,
-                                                       block_indices.batch_idx,
-                                                       row,
-                                                       col,
-                                                       block_indices.qo_head_idx,
-                                                       block_indices.kv_head_idx);
-                        });
-                }
+                            masked = masked || !variant.LogitsMask(variant_params,
+                                                                    block_indices.batch_idx,
+                                                                    row,
+                                                                    col,
+                                                                    block_indices.qo_head_idx,
+                                                                    block_indices.kv_head_idx);
+                        }
+                        return masked;
+                    });
             }
 
             const auto s = cast_tile<SMPLComputeDataType>(s_acc); // S{j}
@@ -526,6 +541,7 @@ struct BlockFmhaPipelineQRKSVSAsyncVSA
             i_total_loops++;
             if(i_total_loops < num_total_loop)
             {
+                kv_block_index += block_idx;
                 move_tile_window(v_dram_window, {0, kN0 * (block_idx - 1)});
                 move_tile_window(k_dram_block_window, {kN0 * block_idx, 0});
                 k_dram_window.set_window_origin(k_dram_block_window.get_window_origin());
