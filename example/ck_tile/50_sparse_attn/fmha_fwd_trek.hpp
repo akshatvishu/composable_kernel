@@ -120,6 +120,7 @@ struct fmha_vsa_fwd_args
     const void* v_ptr;
     const void* lut_ptr; // delta-encoded K-block indices per Q-block, int32 [B,H,Q_blk,K_blk]
     const void* valid_block_num_ptr; // valid K-block count per Q-block, int32 [B,H,Q_blk]
+    const void* kv_block_sizes_ptr; // optional valid sizes for physical 128-token K/V blocks
     void* o_ptr;
 
     ck_tile::index_t seqlen_q;
@@ -198,6 +199,7 @@ auto fmha_fwd_create_kargs_and_grids(fmha_vsa_fwd_args args)
                                        args.v_ptr,
                                        args.lut_ptr,
                                        args.valid_block_num_ptr,
+                                       args.kv_block_sizes_ptr,
                                        args.o_ptr,
                                        args.seqlen_q,
                                        args.seqlen_k,

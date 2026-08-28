@@ -85,6 +85,7 @@ struct FmhaFwdVSAKernel
         const void* v_ptr;
         const void* lut_ptr;
         const void* valid_block_num_ptr;
+        const void* kv_block_sizes_ptr;
         void* o_ptr;
 
         ck_tile::index_t seqlen_q;
@@ -140,6 +141,7 @@ struct FmhaFwdVSAKernel
                                                   const void* v_ptr,
                                                   const void* lut_ptr,
                                                   const void* valid_block_num_ptr,
+                                                  const void* kv_block_sizes_ptr,
                                                   void* o_ptr,
                                                   ck_tile::index_t seqlen_q,
                                                   ck_tile::index_t seqlen_k,
@@ -169,6 +171,7 @@ struct FmhaFwdVSAKernel
                      v_ptr,
                      lut_ptr,
                      valid_block_num_ptr,
+                     kv_block_sizes_ptr,
                      o_ptr,
                      seqlen_q,
                      seqlen_k,
@@ -296,6 +299,10 @@ struct FmhaFwdVSAKernel
                 ck_tile::integer_divide_ceil(kargs.seqlen_q, FmhaPipeline::kM0) +
             i_tile_m;
         const int valid_block_num_value = valid_block_num_ptr[0];
+        const int* kv_block_sizes_ptr =
+            kargs.kv_block_sizes_ptr == nullptr
+                ? nullptr
+                : reinterpret_cast<const int*>(kargs.kv_block_sizes_ptr);
 
         ODataType* o_ptr = reinterpret_cast<ODataType*>(kargs.o_ptr) +
                            static_cast<long_index_t>(i_nhead) * kargs.nhead_stride_o +
@@ -404,6 +411,7 @@ struct FmhaFwdVSAKernel
                                          v_dram_window,
                                          lut_ptr,
                                          valid_block_num_value,
+                                         kv_block_sizes_ptr,
                                          mask,
                                          kargs.scale_s,
                                          variant,
